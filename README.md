@@ -1,8 +1,10 @@
 # ESP-DAC16-PRO
 
 Bluetooth A2DP → **ESP32 internal 8-bit DAC stereo output** with fixed-point
-oversampling up to **R=32**, TPDF dither and noise shaping — instrumented,
-optimized (-O2) and stress-tested.
+oversampling up to **R=32** (2× half-band FIR + branchless ramp), in-loop
+**shaped TPDF dither** with noise shaping (orders 0–3), and a DAC INL/DNL
+**calibration-feedback architecture** — instrumented, optimized (-O2) and
+stress-tested.
 
 > **Integrity note (read first).** The native DAC is 8-bit; oversampling and
 > shaping reduce quantisation noise *in the digital domain* — this project
@@ -37,6 +39,32 @@ Additions over ESP-DAC16:
 - **Analog design/measurement package** — computed Sallen-Key reconstruction
   filter (calculated, not built) and a full analog-measurement procedure
   (not performed — no equipment).
+
+## Phase 1–5 upgrade summary
+
+All board-verified; details in [`dsp/optimization_report.md`](dsp/optimization_report.md):
+
+1. **Branchless fixed-point accumulator** (Phase 1B) replaced the Bresenham
+   ramp (statistical equivalence, R=1 bit-identical):
+   **D: 58.7 → 52.1**, **E: 60.2 → 55.3 cyc/byte** (R=32, 44.1 kHz).
+2. **Cold-boot 150 ms DC bias ramp** (code 0→128, pop-free power-on), Q16
+   **volume smoothing** (kills volume-jump clicks) and an opt-in
+   **soft-clip headroom limiter** (`hr`: −3/−6 dB/OFF; quadratic soft knee +
+   1-pole gain rider, zero latency, default OFF for bench transparency).
+3. **11-tap Kaiser β=3.0 2× half-band FIR** interpolation (`f0`/`f1`, default
+   on): **+26.8 dB image rejection @10 kHz**, **+2.1 dB flatness @16 kHz**;
+   bit-exact bypass for R<4; `fl` flatness/image probe.
+4. **In-loop shaped dither** across all shaper orders (`w=v+fb; u=w+d;
+   e=w−ro` — the dither is shaped by the NTF); default is now
+   **Shaped-NS2 (`n2`)**; opt-in **3rd-order FIR NTF (`n3`)**,
+   `fb = ((24531·(e1−e2)+4096)>>13)+e3`, 44.1 kHz real-time safe (78.9% CPU).
+5. **Zero-spill 3-state `LUTMODE` INL/DNL calibration feedback** (Phase 5):
+   the shaper's error reference reads a 512 B DRAM LUT (`ERR_CLAMP = 1024`).
+   Synthetic ±2 LSB INL proof: **−97–98% THD** with a calibrated table,
+   SINAD restored to the ideal-DAC baseline. Identity table by default
+   (bit-exact classic behaviour). DC probe commands (`c<code>`, `cs<ms>`,
+   `cx`) + LUT control (`lutd`, `lutdump`, `lutideal`) with a 3-LSB entry
+   guard. **Real-chip analog INL measurement: NOT PERFORMED / UNTESTED.**
 
 ## Hardware requirements
 
@@ -75,21 +103,29 @@ Wiring is identical to ESP-DAC16/ESP-DAC12 (unchanged baseline).
 BT A2DP sink (core 0)
   → 48 KB PCM ring buffer (~270 ms jitter absorption)
   → writer task (core 1, pinned)
-    → Q16 gain + anti-pop fade (int64 multiply once per frame)
+    → Q16 gain + anti-pop fade + volume smoothing (one Q32 product/frame)
+    → opt-in soft-knee headroom limiter + gain rider (hr; default OFF)
     → clamp to int16 rails
-    → Bresenham linear interpolation ×R (shift/mask, no division)
-    → TPDF dither (one xorshift32 per sub-sample pair → 4 byte uniforms)
-    → noise shaper (order 0/1/2, template-specialised, error clamp ±512)
+    → 2× stage: 11-tap Kaiser β=3.0 half-band FIR (Q2.14 polyphase,
+      branch B = exact passthrough; bit-exact bypass for R<4)
+    → branchless fixed-point ramp ×R (1 add + 1 shift per sub-sample)
+    → shaped TPDF dither: w = v + fb; u = w + d (one xorshift32 per
+      sub-sample pair → 4 byte uniforms)
+    → noise shaper (order 0/1/2/3-FIR, template-specialised, LUTMODE-
+      selected realized-output reference, error clamp ±1024)
     → 8-bit quantise q = (u + 32896) >> 8, clamp 0..255
   → 4 KB streaming buffer → DAC DMA (16 × 1 KB ring, ALTER = true stereo)
   → GPIO25 / GPIO26
 ```
 
-- Shaper order and metrics are **C++ template parameters** — no branch in
-  the inner loop, and the CPU-benchmark path contains no measurement code.
+- Shaper order, metrics and LUT mode are **C++ template parameters** — no
+  branch in the inner loop; the cycle-gated audio path contains no
+  measurement code (the bench-metrics copies live in a separate `noinline`
+  function so the gated body stays small).
 - `always_inline` is forced because the Arduino build uses `-Os`.
 - No floats, no dynamic allocation in the audio path; the sine test LUT
-  (1024 × int16) is filled once at boot.
+  (1024 × int16) is filled once at boot, the 256-entry identity DAC LUT as
+  well.
 
 ## Oversampling (R)
 
@@ -104,7 +140,7 @@ BT A2DP sink (core 0)
 - **R=64 is unsupported on the tested configuration**: the driver refuses
   2.8224 MHz at both clock sources (DEFAULT: sclk/mclk ≤ 1.99; APLL: 180.6
   MHz > 125 MHz limit — proven on silicon via the `q` probe), and the DSP
-  alone would need 138.1% of one core with -O2.
+  alone would need 121.1% of one core with -O2 (Phase 5 build; the driver refuses R=64 regardless).
 
 ## TPDF dither
 
@@ -118,19 +154,25 @@ low, stable noise floor.
 
 ## Noise shaping
 
-Error-feedback modulators applied before the 8-bit quantiser:
+In-loop shaped error-feedback modulators applied before the 8-bit quantiser
+(`w = v + fb; u = w + d; e = w − ro` — the dither rides inside the NTF loop
+so quantisation noise AND the dither are shaped out of the audio band):
 
-| Order | Update | NTF | Safety |
+| Order | Feedback `fb` | NTF | Command |
 |---|---|---|---|
-| 1 (default) | `u = v + d + e1` | (1−z⁻¹) | error clamp ±512 |
-| 2 | `u = v + d + 2·e1 − e2` | (1−z⁻¹)² | clamps ±512/±1536 → bounded; stable, DC ≤ 0.01 LSB |
+| 0 | — | (none) | `n0` |
+| 1 | `e1` | (1−z⁻¹) | `n1` |
+| 2 (**default**) | `2·e1 − e2` | (1−z⁻¹)² | `n2` |
+| 3 (opt-in FIR) | `((24531·(e1−e2)+4096)>>13) + e3` | (1−z⁻¹)³-shaped | `n3` |
 
-The leaky clamp bounds the shaper state — no DC runaway; silence sits at
-code 128 exactly. **Measured verdict:** order 2 does not help with a
-one-pole reconstruction filter (its +40 dB/dec out-of-band rise re-enters
-above 20 kHz), so the firmware default is **dither + first-order NS**;
-order 2 remains available (`n2`) for experiments. Details:
-[`dsp/dsp_design.md`](dsp/dsp_design.md).
+The leaky clamp bounds the shaper state at **±1024** (±4 LSB — sized for the
+calibrated-LUT loop error; the ideal path never exceeds ±383). Host-replica
+stability matrix: 85/85 configs bounded, latch guard recovers DC-rail
+stickiness in 32 frames. With shaped dither the order-2 modulator is the
+measured sweet spot at 44.1 kHz (SINAD 59.6 dB on the digital bench);
+order 3 trades +8.7 dB of NTF for cycles and stays opt-in. Details:
+[`dsp/dsp_design.md`](dsp/dsp_design.md),
+[`dsp/optimization_report.md`](dsp/optimization_report.md).
 
 ## DMA architecture
 
@@ -151,15 +193,39 @@ order 2 remains available (`n2`) for experiments. Details:
 Digital metrics A–G: full matrix in
 [`benchmark/dac16pro_matrix_A-G.txt`](benchmark/dac16pro_matrix_A-G.txt).
 
-| Config (44.1 kHz in) | ESP-DAC16 CPU | ESP-DAC16-PRO CPU (-O2) |
-|---|---:|---:|
-| R=16 dither+NS1 | 44.4% | **36.2%** |
-| R=32 dither+NS1 | 86.5% | **69.0%** |
-| R=64 dither+NS2 | 179.6% | 138.1% — still impossible (driver refuses R=64 anyway) |
+| Config (44.1 kHz in) | ESP-DAC16 CPU | PRO Phase B (-O2) | PRO final (Phases 1–5) |
+|---|---:|---:|---:|
+| R=32 dither+NS1 (D) | 86.5% | 69.0% (58.7 cyc/B) | **61.2% (52.1 cyc/B)** |
+| R=32 dither+NS2 (E) | 90.9% | 70.8% (60.2 cyc/B) | **65.0% (55.3 cyc/B)** |
+
+Final A–H board matrix (two passes, reproducible to ±0.1–0.2 cyc/byte):
+A 119.8, B 75.8, C 60.0, **D 52.1**, **E 55.3**, F 51.4, G 51.5 (R=64,
+still not real-time), H 67.1 (opt-in `n3`, 78.9% CPU). Digital metrics are
+bit-exact across every optimization phase (identity-LUT rows reproduce the
+classic outputs to the printed precision) — optimization changed speed,
+not output.
 
 In-band (≤20 kHz) digital error improvement of R=32 over the R=1 baseline:
 **+11.7 dB** with dither, **+23.9 dB** undithered (digital-domain benchmark
 — **not** an analog measurement).
+
+## DAC INL/DNL calibration feedback (Phase 5)
+
+The noise shaper can take its error reference from a **realized-output LUT**
+(`int16_t[256]`, 512 B DRAM) instead of the ideal `q<<8 − 32768` grid: chip
+INL then enters the feedback loop and is shaped by the NTF exactly like the
+dither. Shipped default = **identity table** (bit-exact classic behaviour).
+A host-replica proof with a ±2 LSB INL model shows **−97–98% THD** and SINAD
+restored to the ideal-DAC baseline with a calibrated table.
+
+Workflow: probe the chip's 256 real levels with an **external** precision
+meter (`c<code>` holds one DC code, `cs<ms>` sweeps 0–255, `cx` aborts — a
+`[CAL] WARNING: disconnect speaker/amp` prints first), convert levels to PCM
+units, load with `lutd<code> <pcm16>` (guard: |delta| ≤ 768 = 3 LSB),
+inspect with `lutdump`, restore with `lutideal`.
+
+**Limitation:** the ±2 LSB proof is digital-only (perfect-calibration upper
+bound). **Real-chip analog INL measurement: NOT PERFORMED / UNTESTED.**
 
 Every digital metric reproduces exactly after the -O2 change
 (A 0.284/0.284, D 0.577/0.073, F 0.706/0.018) — optimization changed speed,
@@ -172,7 +238,7 @@ not output.
 arduino-cli core install esp32:esp32          # 3.3.10
 arduino-cli lib install ESP32-A2DP            # 1.8.12
 arduino-cli compile --fqbn esp32:esp32:esp32 . --build-path /tmp/d16p_build
-# expected: 1,110,556 B flash (84%), 53,100 B global RAM (16%)
+# expected: 1,140,484 B flash (87%), 56,356 B global RAM (17%)
 ```
 
 Arduino IDE: select *ESP32 Dev Module*, install *ESP32-A2DP* via Library
@@ -194,20 +260,25 @@ reason (watchdog detector) and its configuration; the Bluetooth name is
 | Command | Action |
 |---|---|
 | `r1 r4 r8 r16 r32` | oversampling factor (pop-free switch); `r64` refused with probe evidence |
-| `n0 n1 n2` | noise-shaper order |
+| `n0 n1 n2 n3` | noise-shaper order (default `n2` shaped; `n3` = opt-in FIR NTF) |
 | `d0 d1` | TPDF dither off/on |
-| `+` `-` `m` | volume up / down / mute (Q16 gain) |
-| `l1..l4` | test tones (−6/−24/−60/−72 dBFS) |
+| `+` `-` `m` | local volume up / down / mute (Q16 gain, smoothed) |
+| `f0 f1` | 2× half-band FIR off/on (default on); `fl` flatness/image probe |
+| `hr` | headroom limiter cycle: −3 dB / −6 dB / OFF (default OFF) |
+| `l0..l4` | test tones (0 dBFS burst, −6/−24/−60/−72 dBFS) |
 | `w` / `sweep` | 20 Hz–20 kHz fixed-point sweep |
 | `t` / `selftest` | CPU + digital metrics selftest |
-| `b` | benchmark matrix A–G |
+| `b` | benchmark matrix A–H |
 | `q` | DAC driver frequency probe |
+| `c<code>` / `cs<ms>` / `cx` | DC calibration probe: hold code / sweep / abort (external meter) |
+| `lutd<q> <pcm16>` / `lutdump` / `lutideal` | realized-output LUT control (identity default) |
 | `s` / `stats` | runtime statistics (BT packets, callback intervals, chunk wall time, ring occupancy, heap watermark, uptime) |
 | `resetstats` | zero the instrumentation counters |
 | `x` | stop / idle |
 | `h` | help |
 
-Boot default: **R=16, dither + NS1**. Use `r32` for maximum oversampling.
+Boot default: **R=16, dither + shaped NS2, half-band FIR on, identity LUT,
+headroom OFF**. Use `r32` for maximum oversampling.
 
 ## Known limitations
 
@@ -235,12 +306,17 @@ Boot default: **R=16, dither + NS1**. Use `r32` for maximum oversampling.
 7. ESP32-D0WD has no internal temperature sensor; power/thermal claims
    require external instruments
    ([`docs/phase_F_power_thermal.md`](docs/phase_F_power_thermal.md)).
+8. **Real-chip analog INL measurement: NOT PERFORMED / UNTESTED.** The
+   Phase-5 calibration feedback is proven digitally (host replica, ±2 LSB
+   INL model, perfect-calibration LUT = upper bound). The shipped default is
+   the identity LUT; measuring the actual chip INL requires the DC probe
+   commands (`c`/`cs`/`cx`) plus an external precision meter/voltmeter.
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
-| `ESP-DAC16-PRO.ino` | firmware (~970 lines) |
+| `ESP-DAC16-PRO.ino` | firmware (~1550 lines) |
 | `benchmark/` | baseline+risk report, metric matrix, stress harness + 30-min result |
 | `dsp/` | DSP design notes (inherited) + PRO optimization report |
 | `docs/` | driver-frequency investigation, power/thermal findings, change log |

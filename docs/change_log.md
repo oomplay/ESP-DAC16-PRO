@@ -22,3 +22,13 @@ Originals ESP-A2DP / ESP-DAC12 never touched (md5 re-verified).
 8. Known cosmetic harness bug in the first 30-min run: the chunk-wall regex
    double-counted '=' and logged -1; fixed in stress.py after the run
    (primary counters unaffected).
+9. Phases 1–5 (2027-01-01/02, full record in dsp/optimization_report.md):
+   branchless fixed-point ramp + registerized shaper (D 58.7 → 52.1,
+   E 60.2 → 55.3 cyc/byte); cold-boot 150 ms DC bias ramp, volume smoothing,
+   opt-in soft-clip headroom limiter (`hr`); 11-tap Kaiser β=3.0 2× half-band
+   FIR (`f0`/`f1`, +26.8 dB image rejection @10 kHz); in-loop shaped dither,
+   default shaped-NS2 (`n2`), opt-in 3rd-order FIR NTF (`n3`); DAC INL/DNL
+   calibration feedback — 3-state `LUTMODE`, `ERR_CLAMP=1024`, DC probe
+   commands (`c`/`cs`/`cx`) and LUT control (`lutd`/`lutdump`/`lutideal`);
+   identity LUT is the shipped default. Real-chip analog INL measurement:
+   NOT PERFORMED / UNTESTED.
