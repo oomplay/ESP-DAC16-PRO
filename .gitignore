@@ -1,0 +1,36 @@
+# Arduino / PlatformIO build output
+build/
+.build/
+.pio/
+*.o
+*.a
+*.elf
+*.bin
+*.hex
+*.map
+*.eep
+*.lst
+# (release firmware is attached to the GitHub Release, not committed)
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Temporary benchmark / capture artifacts
+/tmp/
+/tmp_*
+*.tmp
+*.log
+
+# Local credentials & machine-specific files
+secrets.h
+wifi_credentials.h
+*.pem
+*.key
+.env

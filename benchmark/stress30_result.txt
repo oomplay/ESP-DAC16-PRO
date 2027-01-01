@@ -1,0 +1,57 @@
+# ESP-DAC16-PRO Phase A stress result - 30 minutes at R=32 (real hardware)
+# Firmware: ESP-DAC16-PRO (build 1,110,556 B / 53,100 B RAM), board ESP32-D0WD-V3
+# Started 2027-01-01 21:09:51 via benchmark/stress.py; sampled every ~60 s
+#
+# SCOPE (honest): idle-silence stress. The phone stayed disconnected/paused, so
+# the PCM ring is legitimately empty and every counted underrun is an idle
+# chunk. The DSP (dither+NS on zeros), the DMA pacing and the BT stack still
+# ran at the full R=32 real-time rate for the whole run. The MUSIC-streaming
+# acceptance run (underruns freeze while chunks advance) is executed by the
+# user: play music, resetstats, r32, wait, s - harness: stress.py <minutes>
+#
+# Criteria: no reset/watchdog, overruns=0, dma timeouts=0, no heap regression
+
+# stress 30.0 min R=32 started 2027-01-01 21:09:51
+     70s under=4144 over=0 dma_to=0 chunks=4144 uptime=135s bt_pkts=0 chunk_wall=-1us
+    133s under=8094 over=0 dma_to=0 chunks=8094 uptime=198s bt_pkts=0 chunk_wall=-1us
+    196s under=12044 over=0 dma_to=0 chunks=12044 uptime=261s bt_pkts=0 chunk_wall=-1us
+    259s under=15994 over=0 dma_to=0 chunks=15994 uptime=325s bt_pkts=0 chunk_wall=-1us
+    322s under=19944 over=0 dma_to=0 chunks=19944 uptime=388s bt_pkts=0 chunk_wall=-1us
+    386s under=23894 over=0 dma_to=0 chunks=23894 uptime=451s bt_pkts=0 chunk_wall=-1us
+    449s under=27844 over=0 dma_to=0 chunks=27844 uptime=514s bt_pkts=0 chunk_wall=-1us
+    512s under=31794 over=0 dma_to=0 chunks=31794 uptime=577s bt_pkts=0 chunk_wall=-1us
+    575s under=35745 over=0 dma_to=0 chunks=35745 uptime=641s bt_pkts=0 chunk_wall=-1us
+    638s under=39695 over=0 dma_to=0 chunks=39695 uptime=704s bt_pkts=0 chunk_wall=-1us
+    702s under=43645 over=0 dma_to=0 chunks=43645 uptime=767s bt_pkts=0 chunk_wall=-1us
+    765s under=47595 over=0 dma_to=0 chunks=47595 uptime=830s bt_pkts=0 chunk_wall=-1us
+    828s under=51545 over=0 dma_to=0 chunks=51545 uptime=893s bt_pkts=0 chunk_wall=-1us
+    891s under=55495 over=0 dma_to=0 chunks=55495 uptime=957s bt_pkts=0 chunk_wall=-1us
+    954s under=59446 over=0 dma_to=0 chunks=59446 uptime=1020s bt_pkts=0 chunk_wall=-1us
+   1018s under=63396 over=0 dma_to=0 chunks=63396 uptime=1083s bt_pkts=0 chunk_wall=-1us
+   1081s under=67346 over=0 dma_to=0 chunks=67346 uptime=1146s bt_pkts=0 chunk_wall=-1us
+   1144s under=71296 over=0 dma_to=0 chunks=71296 uptime=1209s bt_pkts=0 chunk_wall=-1us
+   1207s under=75246 over=0 dma_to=0 chunks=75246 uptime=1273s bt_pkts=0 chunk_wall=-1us
+   1270s under=79196 over=0 dma_to=0 chunks=79196 uptime=1336s bt_pkts=0 chunk_wall=-1us
+   1334s under=83146 over=0 dma_to=0 chunks=83146 uptime=1399s bt_pkts=0 chunk_wall=-1us
+   1397s under=87097 over=0 dma_to=0 chunks=87097 uptime=1462s bt_pkts=0 chunk_wall=-1us
+   1460s under=91047 over=0 dma_to=0 chunks=91047 uptime=1525s bt_pkts=0 chunk_wall=-1us
+   1523s under=94997 over=0 dma_to=0 chunks=94997 uptime=1589s bt_pkts=0 chunk_wall=-1us
+   1586s under=98947 over=0 dma_to=0 chunks=98947 uptime=1652s bt_pkts=0 chunk_wall=-1us
+   1650s under=102897 over=0 dma_to=0 chunks=102897 uptime=1715s bt_pkts=0 chunk_wall=-1us
+   1713s under=106847 over=0 dma_to=0 chunks=106847 uptime=1778s bt_pkts=0 chunk_wall=-1us
+   1776s under=110797 over=0 dma_to=0 chunks=110797 uptime=1841s bt_pkts=0 chunk_wall=-1us
+   1839s under=114748 over=0 dma_to=0 chunks=114748 uptime=1905s bt_pkts=0 chunk_wall=-1us
+# summary: verdict=PASS under=114948 over=0 dma_to=0 uptime=1908s
+
+## Post-run firmware state (after pop-free switch back to r16)
+[OS] oversampling -> 16x (freq_hz = 705600 Hz, input 1411200 B/s)
+[DAC] Fs=44100 Hz OS=16x | freq_hz=705600 Hz | input 1411200 B/s | ALTER stereo | ring 11 ms
+[STAT] Fs=44100 Hz | OS=16x o=1 dither=1 | freq_hz=705600 Hz | input 1411200 B/s
+[STAT] underruns=119286 overruns=0 dma_to=0 chunks=119286 | uptime=1966s | reset=power
+[STAT] BT packets=0 bytes=0 | cb interval min/avg/max = 4294967295/0/0 us
+[STAT] chunk wall avg/peak = 12981/16023 us (period 5804 us) | ring used now/max = 0/0 B
+[STAT] vol=84% phone=n/a | heap now/min = 41760/41760 | disconnected
+## Verdict: PASS - verdict=PASS from stress.py; uptime 1908 s during the run,
+## 1966 s at capture; reset reason still power-on (NO watchdog reset);
+## overruns=0, dma_to=0 across the whole run AND the R-switch; heap now/min
+## 41760/41760 bytes -> zero memory growth (no leak).

@@ -1,0 +1,19 @@
+# ESP-DAC16-PRO benchmark matrix A-G — captured from the board (2027-01-01)
+# Build: 1,110,556 B flash (84%) / 53,100 B global RAM (16%), whole-TU -O2
+# Source: 1 kHz sine -6 dBFS, 200 ms/config, Fs=44100 Hz, CPU 240 MHz
+# Captured verbatim via serial command 'b' after flashing PRO.
+
+config             R  o  cyc/byte  CPU@RT   errRMS  inbBox  inbRC  DC     THD%  SINAD
+A base             1  0      89.9     3.3%   0.284   0.284  0.270  +0.00   0.02   47.5 dB
+B d+NS1            8  1      67.5    19.9%   0.579   0.153  0.195  +0.00   0.02   50.3 dB
+C d+NS1           16  1      61.6    36.2%   0.579   0.105  0.132  -0.00   0.02   53.7 dB
+D d+NS1           32  1      58.7    69.0%   0.577   0.073  0.093  -0.00   0.01   56.8 dB
+E d+NS2           32  2      60.2    70.8%   0.818   0.074  0.096  +0.00   0.01   56.5 dB
+F NS2 nodither    32  2      53.6    63.1%   0.706   0.018  0.043  -0.00   0.00   63.5 dB
+G d+NS2 (exp)     64  2      58.7   138.1%   0.816   0.052  0.078  -0.00   0.02   58.3 dB
+
+# Quality cross-check vs ESP-DAC16 (-Os build): every digital metric
+# reproduces to the printed precision (A 0.284/0.284, D 0.577/0.073, F
+# 0.706/0.018 ...) -> the -O2 optimisation changed speed only, not audio.
+# G remains refused by the driver (probe evidence in ../AI/ESP-DAC16/docs/)
+# and needs 138% of one core.
